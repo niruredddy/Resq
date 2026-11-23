@@ -10,6 +10,7 @@ import {
   Truck,
   ClipboardText,
   FileText,
+  ShieldCheck,
   Lightning,
   Moon,
   Sun,
@@ -29,6 +30,7 @@ const PAGE_COMPONENTS = {
   '/demand': lazy(() => import('../pages/DemandPlanning')),
   '/logistics': lazy(() => import('../pages/LogisticsPlanning')),
   '/missions': lazy(() => import('../pages/FieldMissions')),
+  '/delivery-verification': lazy(() => import('../pages/DeliveryVerification')),
   '/reports': lazy(() => import('../pages/SituationReports')),
 };
 
@@ -41,6 +43,7 @@ const NAV_ITEMS = [
   { path: '/demand', label: 'Demand planning', icon: ChartBar, roles: ['commander', 'analyst'] },
   { path: '/logistics', label: 'Logistics plan', icon: Truck, roles: ['commander', 'logistics'] },
   { path: '/missions', label: 'Field missions', icon: ClipboardText, roles: ['commander', 'logistics', 'field_team'] },
+  { path: '/delivery-verification', label: 'Verified delivery', icon: ShieldCheck, roles: ['commander', 'logistics', 'analyst', 'field_team'] },
   { path: '/reports', label: 'Situation reports', icon: FileText, roles: ['commander', 'analyst'] },
 ];
 
@@ -53,6 +56,7 @@ const PAGE_TITLES = {
   '/demand': 'Resource Demand Planning',
   '/logistics': 'Logistics Planning',
   '/missions': 'Field Mission Board',
+  '/delivery-verification': 'GPS Delivery Verification Audit',
   '/reports': 'Situation Reports',
 };
 
@@ -64,6 +68,7 @@ const PAGE_DESCRIPTIONS = {
   '/demand': 'Estimate zone requirements, record field updates, and compare response scenarios.',
   '/logistics': 'Optimize depot-to-zone allocations, routes, vehicle payload, and commander priorities.',
   '/missions': 'Review assigned response tasks, team locations, and mission progress.',
+  '/delivery-verification': 'Track real-time GPS coordinates of relief drops and verify adherence to zone boundaries.',
   '/reports': 'Compile event conditions, impact, demand, resource coverage, and field operations.',
 };
 
@@ -75,6 +80,7 @@ const PAGE_SECTIONS = {
   '/demand': 'Resource prediction',
   '/logistics': 'Relief logistics',
   '/missions': 'Field operations',
+  '/delivery-verification': 'Field operations',
   '/reports': 'Post-event analytics',
 };
 
@@ -86,7 +92,8 @@ const PAGE_SEQUENCES = {
   '/demand': '06',
   '/logistics': '07',
   '/missions': '08',
-  '/reports': '09',
+  '/delivery-verification': '09',
+  '/reports': '10',
 };
 
 const ROLE_HOME = {
