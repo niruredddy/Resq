@@ -155,6 +155,20 @@ def get_situation_report(
 
     status_counts = Counter(_read(operation, "status", "planned") for operation in operations)
     operation_counts = Counter(_read(operation, "operation_type", "other") for operation in operations)
+    verified_deliveries = 0
+    unverified_deliveries = 0
+    for op in operations:
+        status = _read(op, "status")
+        if status == "completed":
+            v_status = _read(op, "verification_status")
+            if not v_status and hasattr(op, "notes") and isinstance(op.notes, list):
+                v_entry = next((n for n in reversed(op.notes) if isinstance(n, dict) and n.get("type") == "delivery_verification"), None)
+                if v_entry:
+                    v_status = v_entry.get("verification_status")
+            if v_status == "verified":
+                verified_deliveries += 1
+            else:
+                unverified_deliveries += 1
     is_analyst = actor["role"] == "analyst"
     priority_codes = MOCK_ZONE_PRIORITIES.get(event_id_text, {})
     high_priority = sum(1 for zone in zones if priority_codes.get(_read(zone, "zone_code"), _zone_priority(zone)) <= 3)
@@ -207,6 +221,8 @@ def get_situation_report(
             "total": len(operations) if not is_analyst else None,
             "by_status": dict(status_counts),
             "by_type": dict(operation_counts),
+            "verified_deliveries": verified_deliveries,
+            "unverified_deliveries": unverified_deliveries,
             "operations": [] if is_analyst else [_operation_summary(item) for item in operations],
             "details_redacted": True,
         },
@@ -258,6 +274,16 @@ def _zone_priority(zone):
 
 def _operation_summary(operation):
     operation_type = _read(operation, "operation_type", "field")
+    v_status = _read(operation, "verification_status")
+    if not v_status and hasattr(operation, "notes") and isinstance(operation.notes, list):
+        v_entry = next((n for n in reversed(operation.notes) if isinstance(n, dict) and n.get("type") == "delivery_verification"), None)
+        if v_entry:
+            v_status = v_entry.get("verification_status")
+    dist_km = _read(operation, "delivery_distance_km")
+    if dist_km is None and hasattr(operation, "notes") and isinstance(operation.notes, list):
+        v_entry = next((n for n in reversed(operation.notes) if isinstance(n, dict) and n.get("type") == "delivery_verification"), None)
+        if v_entry:
+            dist_km = v_entry.get("delivery_distance_km")
     return {
         "operation_code": _read(operation, "operation_code"),
         "zone_code": _read(operation, "zone_code"),
@@ -266,6 +292,8 @@ def _operation_summary(operation):
         "status": _read(operation, "status"),
         "team_size": _read(operation, "team_size"),
         "priority": _read(operation, "priority"),
+        "verification_status": v_status,
+        "delivery_distance_km": dist_km,
     }
 
 

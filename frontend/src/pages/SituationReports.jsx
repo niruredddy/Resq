@@ -76,12 +76,32 @@ export default function SituationReports() {
             <div className="logistics-panel-heading"><div><p className="page-intro-eyebrow">Response status</p><h2>Field operations</h2></div></div>
             <div className="report-stats-grid report-stats-compact">
               <div><span>Total missions</span><strong>{report.field_operations.total ?? 'Restricted'}</strong></div>
+              <div><span>Verified deliveries</span><strong style={{ color: '#2ecc71' }}>{report.field_operations.verified_deliveries ?? 0}</strong></div>
+              <div><span>Unverified deliveries</span><strong style={{ color: '#e67e22' }}>{report.field_operations.unverified_deliveries ?? 0}</strong></div>
               {Object.entries(report.field_operations.by_status).map(([status, count]) => <div key={status}><span>{status.replaceAll('_', ' ')}</span><strong>{count}</strong></div>)}
             </div>
               {report.field_operations.details_redacted ? (
                 <p className="empty-inline">Named mission, team, and location details are restricted for this role.</p>
               ) : report.field_operations.operations.length ? (
-              <div className="report-operation-list">{report.field_operations.operations.map(item => <div key={item.operation_code}><span><strong>{item.title}</strong><small>{item.operation_code} · {item.operation_type.replaceAll('_', ' ')}</small></span><span className={`severity-badge ${item.status === 'completed' ? 'green' : item.status === 'in_progress' ? 'orange' : 'blue'}`}>{item.status.replaceAll('_', ' ')}</span></div>)}</div>
+              <div className="report-operation-list">
+                {report.field_operations.operations.map(item => (
+                  <div key={item.operation_code}>
+                    <span>
+                      <strong>{item.title}</strong>
+                      <small>{item.operation_code} · {item.operation_type.replaceAll('_', ' ')}</small>
+                      {item.status === 'completed' && item.verification_status && (
+                        <small style={{ display: 'block', marginTop: '0.2rem', color: item.verification_status === 'verified' ? '#2ecc71' : '#e67e22' }}>
+                          {item.verification_status === 'verified' ? '✓ Verified GPS delivery' : '⚠ Unverified delivery (out of zone bounds)'}
+                          {item.delivery_distance_km != null ? ` · ${item.delivery_distance_km} km from zone center` : ''}
+                        </small>
+                      )}
+                    </span>
+                    <span className={`severity-badge ${item.status === 'completed' ? (item.verification_status === 'unverified' ? 'orange' : 'green') : item.status === 'in_progress' ? 'orange' : 'blue'}`}>
+                      {item.status.replaceAll('_', ' ')}
+                    </span>
+                  </div>
+                ))}
+              </div>
             ) : <p className="empty-inline">No field operations recorded for this event.</p>}
           </section>
           <section className="report-section">

@@ -34,6 +34,40 @@ export default function FieldMissions() {
     setUpdating(mission.id);
     setError('');
     setNotice('');
+
+    // If marking completed (e.g. delivery / mission completion), attempt to record exact GPS position
+    if (status === 'completed' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(async position => {
+        try {
+          const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+          const updated = await updateOperationStatus(mission.id, status, coords);
+          setMissions(current => current.map(item => item.id === updated.id ? updated : item));
+          const vMsg = updated.verification_status === 'verified'
+            ? ` Delivery verified (${updated.delivery_distance_km} km from zone).`
+            : updated.delivery_distance_km != null
+            ? ` Delivery unverified (${updated.delivery_distance_km} km away from zone).`
+            : '';
+          setNotice(`${mission.operation_code} marked completed.${vMsg}`);
+        } catch (requestError) {
+          setError(requestError.response?.data?.detail || 'Mission status could not be updated.');
+        } finally {
+          setUpdating('');
+        }
+      }, async () => {
+        // Fallback if user denied geolocation or it timed out
+        try {
+          const updated = await updateOperationStatus(mission.id, status);
+          setMissions(current => current.map(item => item.id === updated.id ? updated : item));
+          setNotice(`${mission.operation_code} marked completed (location unverified).`);
+        } catch (requestError) {
+          setError(requestError.response?.data?.detail || 'Mission status could not be updated.');
+        } finally {
+          setUpdating('');
+        }
+      }, { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 });
+      return;
+    }
+
     try {
       const updated = await updateOperationStatus(mission.id, status);
       setMissions(current => current.map(item => item.id === updated.id ? updated : item));
@@ -84,7 +118,16 @@ export default function FieldMissions() {
           <div className="logistics-panel-heading"><div><p className="page-intro-eyebrow">Mission roster</p><h2>{missions.length} assignments</h2></div><ClipboardText size={19} /></div>
           {loading ? <div className="loading-spinner"><div className="spinner" /></div> : missions.map(mission => (
             <article className="mission-card" key={mission.id}>
-              <div className="mission-card-top"><span className={`severity-badge ${mission.status === 'in_progress' ? 'orange' : mission.status === 'completed' ? 'green' : 'blue'}`}>{mission.status.replaceAll('_', ' ')}</span><span className="priority-number">P{mission.priority}</span></div>
+              <div className="mission-card-top">
+                <span className={`severity-badge ${mission.status === 'in_progress' ? 'orange' : mission.status === 'completed' ? 'green' : 'blue'}`}>{mission.status.replaceAll('_', ' ')}</span>
+                {mission.status === 'completed' && mission.verification_status && (
+                  <span className={`severity-badge ${mission.verification_status === 'verified' ? 'green' : 'orange'}`} style={{ marginLeft: '0.4rem', textTransform: 'capitalize' }}>
+                    {mission.verification_status === 'verified' ? '✓ Verified delivery' : '⚠ Unverified delivery'}
+                    {mission.delivery_distance_km != null ? ` (${mission.delivery_distance_km} km)` : ''}
+                  </span>
+                )}
+                <span className="priority-number">P{mission.priority}</span>
+              </div>
               <h3>{mission.title}</h3>
               <p>{mission.description || mission.operation_type.replaceAll('_', ' ')}</p>
               <div className="mission-meta"><span>{mission.operation_code}</span><span>{mission.team_lead || mission.assigned_to || 'Unassigned'}</span></div>

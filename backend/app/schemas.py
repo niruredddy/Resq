@@ -164,6 +164,8 @@ class FieldOperationCreate(BaseModel):
 
 class FieldOperationStatusUpdate(BaseModel):
     status: Literal["planned", "in_progress", "completed", "suspended", "cancelled"]
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
 
 
 class FieldOperationLocationUpdate(BaseModel):

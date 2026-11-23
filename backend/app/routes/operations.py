@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db, is_db_connected
 from app.auth import require_roles
-from app.mock_store import MOCK_EVENTS, MOCK_FIELD_OPERATIONS
+from app.mock_store import MOCK_EVENTS, MOCK_FIELD_OPERATIONS, generate_mock_zones_geojson
 from app.models.disaster_event import DisasterEvent
 from app.models.field_operation import FieldOperation, OperationStatus
 from app.models.impact_zone import ImpactZone
@@ -118,6 +118,34 @@ def create_operation(
     return _serialize(operation, request.latitude, request.longitude)
 
 
+from app.services.logistics_optimizer import haversine_km
+
+# Distance threshold in km beyond which a delivery is considered unverified
+MAX_VERIFIED_DELIVERY_DISTANCE_KM = 5.0
+
+
+def _resolve_zone_center(operation, db):
+    zone_code = getattr(operation, "zone_code", None) or (operation.get("zone_code") if isinstance(operation, dict) else None)
+    event_id = getattr(operation, "event_id", None) or (operation.get("event_id") if isinstance(operation, dict) else None)
+    if not is_db_connected() or db is None:
+        geojson = generate_mock_zones_geojson(str(event_id) if event_id else "9b3a8262-efe8-452e-a5d8-f5048ed3a903", cell_size_km=10)
+        for feature in geojson.get("features", []):
+            if feature.get("properties", {}).get("zone_code") == zone_code:
+                coords = feature["geometry"]["coordinates"][0][:-1]
+                return {
+                    "latitude": sum(pt[1] for pt in coords) / len(coords),
+                    "longitude": sum(pt[0] for pt in coords) / len(coords),
+                }
+        return None
+
+    zone = db.query(ImpactZone).filter(ImpactZone.event_id == event_id, ImpactZone.zone_code == zone_code).first()
+    if zone and zone.centroid:
+        lat_lon = db.query(func.ST_Y(zone.centroid), func.ST_X(zone.centroid)).first()
+        if lat_lon and lat_lon[0] is not None and lat_lon[1] is not None:
+            return {"latitude": float(lat_lon[0]), "longitude": float(lat_lon[1])}
+    return None
+
+
 @router.patch("/{operation_id}/status")
 def update_operation_status(
     operation_id: UUID,
@@ -133,6 +161,23 @@ def update_operation_status(
             raise HTTPException(status_code=403, detail="This mission is assigned to another team.")
         operation["status"] = request.status
         operation["updated_at"] = datetime.utcnow().isoformat()
+        if request.latitude is not None and request.longitude is not None:
+            operation["latitude"] = request.latitude
+            operation["longitude"] = request.longitude
+            operation["location_updated_at"] = datetime.utcnow().isoformat()
+        if request.status == "completed":
+            worker_lat = request.latitude if request.latitude is not None else operation.get("latitude")
+            worker_lon = request.longitude if request.longitude is not None else operation.get("longitude")
+            zone_center = _resolve_zone_center(operation, db)
+            if worker_lat is not None and worker_lon is not None and zone_center:
+                dist_km = round(haversine_km({"latitude": worker_lat, "longitude": worker_lon}, zone_center), 2)
+                operation["delivery_distance_km"] = dist_km
+                operation["is_verified_delivery"] = dist_km <= MAX_VERIFIED_DELIVERY_DISTANCE_KM
+                operation["verification_status"] = "verified" if operation["is_verified_delivery"] else "unverified"
+            else:
+                operation["delivery_distance_km"] = None
+                operation["is_verified_delivery"] = False
+                operation["verification_status"] = "unverified"
         return operation
     operation = db.query(FieldOperation).filter(FieldOperation.id == operation_id).first()
     if operation is None:
@@ -140,14 +185,40 @@ def update_operation_status(
     if actor["role"] == "field_team" and operation.assigned_to != actor.get("email"):
         raise HTTPException(status_code=403, detail="This mission is assigned to another team.")
     operation.status = OperationStatus(request.status)
+    if request.latitude is not None and request.longitude is not None:
+        operation.location = WKTElement(f"POINT({request.longitude} {request.latitude})", srid=4326)
     if operation.status == OperationStatus.IN_PROGRESS and operation.started_at is None:
         operation.started_at = datetime.utcnow()
     if operation.status == OperationStatus.COMPLETED:
         operation.completed_at = datetime.utcnow()
+        coords = db.query(func.ST_Y(operation.location), func.ST_X(operation.location)).first() if operation.location else (None, None)
+        worker_lat = request.latitude if request.latitude is not None else coords[0]
+        worker_lon = request.longitude if request.longitude is not None else coords[1]
+        zone_center = _resolve_zone_center(operation, db)
+        delivery_info = {}
+        if worker_lat is not None and worker_lon is not None and zone_center:
+            dist_km = round(haversine_km({"latitude": worker_lat, "longitude": worker_lon}, zone_center), 2)
+            is_verified = dist_km <= MAX_VERIFIED_DELIVERY_DISTANCE_KM
+            delivery_info = {
+                "delivery_distance_km": dist_km,
+                "is_verified_delivery": is_verified,
+                "verification_status": "verified" if is_verified else "unverified",
+                "worker_lat": worker_lat,
+                "worker_lon": worker_lon,
+            }
+        else:
+            delivery_info = {
+                "delivery_distance_km": None,
+                "is_verified_delivery": False,
+                "verification_status": "unverified",
+            }
+        current_notes = list(operation.notes or [])
+        current_notes.append({"type": "delivery_verification", **delivery_info, "timestamp": datetime.utcnow().isoformat()})
+        operation.notes = current_notes
     operation.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(operation)
-    coordinates = db.query(ST_Y(operation.location), ST_X(operation.location)).first() if operation.location else (None, None)
+    coordinates = db.query(func.ST_Y(operation.location), func.ST_X(operation.location)).first() if operation.location else (None, None)
     return _serialize(operation, coordinates[0], coordinates[1], include_personal=actor["role"] == "field_team")
 
 
@@ -187,6 +258,8 @@ def _require_database():
 
 
 def _serialize(operation, latitude, longitude, include_personal=False):
+    notes = getattr(operation, "notes", []) or []
+    verification_entry = next((n for n in reversed(notes) if isinstance(n, dict) and n.get("type") == "delivery_verification"), {}) if isinstance(notes, list) else {}
     result = {
         "id": operation.id,
         "event_id": operation.event_id,
@@ -206,6 +279,9 @@ def _serialize(operation, latitude, longitude, include_personal=False):
         "started_at": operation.started_at,
         "completed_at": operation.completed_at,
         "estimated_duration_hrs": operation.estimated_duration_hrs,
+        "delivery_distance_km": verification_entry.get("delivery_distance_km"),
+        "is_verified_delivery": verification_entry.get("is_verified_delivery"),
+        "verification_status": verification_entry.get("verification_status"),
         "created_at": operation.created_at,
         "updated_at": operation.updated_at,
         "location_updated_at": operation.updated_at,

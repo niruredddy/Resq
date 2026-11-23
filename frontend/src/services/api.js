@@ -169,8 +169,13 @@ export async function createOperation(operation) {
     return data;
 }
 
-export async function updateOperationStatus(operationId, status) {
-    const { data } = await api.patch(`/operations/${operationId}/status`, { status });
+export async function updateOperationStatus(operationId, status, coords = null) {
+    const payload = { status };
+    if (coords && coords.latitude != null && coords.longitude != null) {
+        payload.latitude = Number(coords.latitude);
+        payload.longitude = Number(coords.longitude);
+    }
+    const { data } = await api.patch(`/operations/${operationId}/status`, payload);
     return data;
 }
 
